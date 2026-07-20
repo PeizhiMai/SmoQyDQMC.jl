@@ -97,6 +97,15 @@ function TightBindingModel(;
 
     # set default twist angle to zero
     η = isnothing(η) ? zeros(E, D) : η
+    length(η) == D || throw(ArgumentError("The relative twist vector must have one entry per lattice direction."))
+
+    # A twist is only meaningful in a periodic direction. Silently applying a phase to an
+    # open direction would produce a Hamiltonian that does not represent the requested OBC.
+    for d in 1:D
+        if !lattice.periodic[d] && !iszero(η[d])
+            throw(ArgumentError("The relative twist angle must be zero in open direction $(d)."))
+        end
+    end
 
     # get the type of the hopping energy
     H = all(i->iszero(i), η) ? T : Complex{E}
@@ -209,7 +218,7 @@ end
     TightBindingParameters{T<:Number, E<:AbstractFloat}
 
 A mutable struct containing all the parameters needed to characterize a finite tight-binding Hamiltonian
-for a single spin species ``\sigma`` on a finite lattice with periodic boundary conditions of the form
+for a single spin species ``\sigma`` on a finite lattice with periodic, open, or mixed boundary conditions of the form
 ```math
 \hat{H}_{0,\sigma}=-\sum_{\langle i,j\rangle}(t_{ij} \hat{c}_{\sigma,i}^{\dagger}\hat{c}_{\sigma,j}+\textrm{h.c.})+\sum_{i}(\epsilon_{i}-\mu)\hat{n}_{\sigma,i},
 ```
@@ -226,6 +235,7 @@ and ``\mu`` is the chemical potential.
 - `const bond_ids::Vector{Int}`: The bond ID definitions that define the types of hopping in the lattice.
 - `const bond_slices::Vector{UnitRange{Int}}`: Slices of `neighbor_table` corresponding to given bond ID i.e. the neighbors `neighbor_table[:,bond_slices[i]]` corresponds the `bond_ids[i]` bond defintion.
 - `const norbital::Int`: Number of orbitals per unit cell.
+- `const periodic::Vector{Bool}`: Boundary flag for each lattice direction.
 """
 mutable struct TightBindingParameters{T<:Number, E<:AbstractFloat}
 
@@ -249,6 +259,9 @@ mutable struct TightBindingParameters{T<:Number, E<:AbstractFloat}
 
     # number of orbitals per unit cell
     const norbital::Int
+
+    # periodic/open boundary flag for each lattice direction
+    const periodic::Vector{Bool}
 end
 
 
@@ -286,40 +299,70 @@ function TightBindingParameters(;
         @. ϵ_i = tight_binding_model.ϵ_mean[i] + tight_binding_model.ϵ_std[i] * ϵ_i
     end
 
-    # construct neighbor table for hoppings
+    # construct neighbor table for hoppings. Keep the original PBC implementation as a
+    # separate fast path so fixed-seed PBC simulations retain the exact v2.0.12 behavior.
     t_bonds = tight_binding_model.t_bonds::Vector{Bond{D}}
-    if length(t_bonds) > 0
-        neighbor_table = build_neighbor_table(t_bonds, unit_cell, lattice)
-    else
-        neighbor_table = Matrix{Int}(undef,2,0)
-    end
-
-    # get th slice of bonds in the neighbor_table associated with
-    # hopping ID (and corresponding bond ID)
     bond_ids = copy(tight_binding_model.t_bond_ids)
-    bond_slices = UnitRange{Int}[]
-    for i in eachindex(bond_ids)
-        push!(bond_slices, (i-1)*N+1:i*N)
-    end
+    if all(lattice.periodic)
+        if length(t_bonds) > 0
+            neighbor_table = build_neighbor_table(t_bonds, unit_cell, lattice)
+        else
+            neighbor_table = Matrix{Int}(undef,2,0)
+        end
 
-    # get number of bond definitions in model
-    nbonds = length(tight_binding_model.t_bonds)
+        # get the slice of bonds in the neighbor_table associated with hopping ID
+        bond_slices = UnitRange{Int}[]
+        for i in eachindex(bond_ids)
+            push!(bond_slices, (i-1)*N+1:i*N)
+        end
 
-    # get total number of bonds in lattice
-    Nbonds = size(neighbor_table, 2)
+        # get number of bond definitions in model
+        nbonds = length(tight_binding_model.t_bonds)
 
-    # set hopping energy for each bond in lattice
-    t = zeros(T, Nbonds)
-    if Nbonds > 0
-        t′ = reshape(t, (N, nbonds))
-        for b in axes(t′,2)
+        # get total number of bonds in lattice
+        Nbonds = size(neighbor_table, 2)
+
+        # set hopping energy for each bond in lattice
+        t = zeros(T, Nbonds)
+        if Nbonds > 0
+            t′ = reshape(t, (N, nbonds))
+            for b in axes(t′,2)
+                t_mean = tight_binding_model.t_mean[b]
+                t_std = tight_binding_model.t_std[b]
+                expniϕ = tight_binding_model.expniϕ[b]
+                t_b = @view t′[:,b]
+                @. t_b = expniϕ  * (t_mean + sign_or_0to1(t_mean) * t_std * randn(rng))
+            end
+        end
+    else
+        # With OBC, a translated bond can leave the finite lattice. Build each bond type
+        # independently and retain cumulative, variable-length slices into the concatenated
+        # table instead of assuming exactly N bonds per type.
+        neighbor_tables = Matrix{Int}[]
+        bond_slices = UnitRange{Int}[]
+        offset = 0
+        for bond in t_bonds
+            table = build_neighbor_table(bond, unit_cell, lattice)
+            push!(neighbor_tables, table)
+            n_existing = size(table, 2)
+            push!(bond_slices, offset + 1:offset + n_existing)
+            offset += n_existing
+        end
+        neighbor_table = isempty(neighbor_tables) ? Matrix{Int}(undef, 2, 0) : hcat(neighbor_tables...)
+
+        # Initialize a hopping only for each physical bond that actually exists.
+        t = zeros(T, offset)
+        for b in eachindex(bond_slices)
             t_mean = tight_binding_model.t_mean[b]
             t_std = tight_binding_model.t_std[b]
             expniϕ = tight_binding_model.expniϕ[b]
-            t_b = @view t′[:,b]
-            @. t_b = expniϕ  * (t_mean + sign_or_0to1(t_mean) * t_std * randn(rng))
+            for edge in bond_slices[b]
+                t[edge] = expniϕ * (
+                    t_mean + sign_or_0to1(t_mean) * t_std * randn(rng)
+                )
+            end
         end
     end
 
-    return TightBindingParameters(μ, ϵ, t, neighbor_table, bond_ids, bond_slices, n)
+    return TightBindingParameters(μ, ϵ, t, neighbor_table, bond_ids, bond_slices, n, collect(lattice.periodic))
 end

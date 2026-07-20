@@ -72,6 +72,8 @@ function ElectronPhononParameters(;
     rng::AbstractRNG
 ) where {T,E,D}
 
+    require_periodic_boundaries("Electron-phonon models", model_geometry)
+
     # specify spin-up and spin-down tight binding parameters if need
     if !isnothing(tight_binding_parameters)
 

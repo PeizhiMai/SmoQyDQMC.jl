@@ -59,7 +59,7 @@ export SimulationInfo, save_simulation_info, initialize_datafolder
 # defines all aspects of model geometry appearing in model, including the UnitCell,
 # Lattice, and a list of Bond definitions as defined in the LatticeUtilities package
 include("ModelGeometry.jl")
-export ModelGeometry, add_bond!, get_bond_id
+export ModelGeometry, add_bond!, get_bond_id, has_open_boundaries, require_periodic_boundaries
 
 # Deals with defining the non-interacting tight-binding Hamiltonian that appears in the model
 include("TightBinding.jl")

@@ -371,6 +371,8 @@ function initialize_correlation_measurements!(;
     integrated::Bool = false
 )  where {T<:AbstractFloat, D, N}
 
+    require_periodic_boundaries("Translational correlation measurements", model_geometry)
+
     # # set integrated to false for electron green's function
     # if (integrated == true) && (correlation ∈ ("greens", "greens_up", "greens_dn"))
     #     integrated = false
@@ -403,6 +405,8 @@ function initialize_correlation_measurement!(;
     time_displaced::Bool,
     integrated::Bool = false
 )  where {T<:AbstractFloat, D, N}
+
+    require_periodic_boundaries("Translational correlation measurements", model_geometry)
 
     (; time_displaced_correlations, integrated_correlations, equaltime_correlations) = measurement_container
 
@@ -526,6 +530,8 @@ function initialize_composite_correlation_measurement!(;
     time_displaced::Bool,
     integrated::Bool = false
 )  where {T<:AbstractFloat, D, N}
+
+    require_periodic_boundaries("Composite translational correlation measurements", model_geometry)
 
     (; time_displaced_composite_correlations,
        integrated_composite_correlations,

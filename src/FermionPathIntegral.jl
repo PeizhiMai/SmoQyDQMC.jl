@@ -19,6 +19,7 @@ slice ``l \in [1, L_\tau],`` where ``\tau = \Delta\tau \cdot l`` and ``\beta = \
 - `Lτ::Int`: Length of the imaginary time axis.
 - `N::Int`: Number of orbitals in the lattice.
 - `neighbor_table::Matrix{Int}`: Neighbor table for each pair of orbitals in the lattice connected by a hopping.
+- `periodic::Vector{Bool}`: Boundary flag for each lattice direction.
 - `t::Matrix{T}`: Hopping amplitudes for imaginary-time slice ``l`` are stored in `t[:,l]`.
 - `V::Matrix{U}`: The diagonal on-site energy matrices ``V_l`` for imaginary-time slice ``l`` are stored in `V[:,l]`.
 - `K::Matrix{T}`: Used to construct hopping matrix to calculate exponentiated hopping matrix if checkerboard approximation is not being used.
@@ -38,6 +39,8 @@ mutable struct FermionPathIntegral{H<:Number, T<:Number, U<:Number, R<:AbstractF
     N::Int
 
     neighbor_table::Matrix{Int}
+
+    periodic::Vector{Bool}
 
     t::Matrix{T}
 
@@ -83,7 +86,7 @@ function FermionPathIntegral(;
     # rename for convenience
     tbp = tight_binding_parameters
     
-    (; ϵ, neighbor_table) = tbp
+    (; ϵ, neighbor_table, periodic) = tbp
 
     # type of kinetic energy matrix
     Tk = forced_complex_kinetic ? Complex{R} : T
@@ -134,7 +137,7 @@ function FermionPathIntegral(;
     u = zeros(H, Nsites, 2)
     v = zeros(H, Nsites, 2)
 
-    return FermionPathIntegral{H,Tk,Tv,R}(β, Δτ, Lτ, Nsites, neighbor_table, t, V, K, Sb, eigen_ws, u, v)
+    return FermionPathIntegral{H,Tk,Tv,R}(β, Δτ, Lτ, Nsites, neighbor_table, copy(periodic), t, V, K, Sb, eigen_ws, u, v)
 end
 
 
@@ -156,6 +159,10 @@ function initialize_propagators(
     symmetric::Bool,
     checkerboard::Bool
 )
+
+    if checkerboard && !all(fermion_path_integral.periodic)
+        throw(ArgumentError("Checkerboard propagators are not supported with open or mixed boundary conditions."))
+    end
 
     # allocate propagators
     B = allocate_propagators(fermion_path_integral, symmetric=symmetric, checkerboard=checkerboard)

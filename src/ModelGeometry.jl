@@ -24,12 +24,10 @@ end
     ModelGeometry(unit_cell::UnitCell, lattice::Lattice)
 
 Initialize and return a [`ModelGeometry`](@ref) instance. Defines a "trivial" bond definition for each
-orbital in the unit cell that connects an orbital to itself.
+orbital in the unit cell that connects an orbital to itself. Periodic, open, and mixed boundary
+conditions are inherited from `lattice.periodic`.
 """
 function ModelGeometry(unit_cell::UnitCell{D}, lattice::Lattice{D}) where {D}
-
-    # ensure all spatial dimension are periodic
-    @assert all(i -> i, lattice.periodic) "All spatial dimensions in lattice must be periodic."
 
     # define trivial bond connecting each orbital in unit cell to itself
     n     = unit_cell.n
@@ -39,6 +37,28 @@ function ModelGeometry(unit_cell::UnitCell{D}, lattice::Lattice{D}) where {D}
     end
 
     return ModelGeometry(unit_cell, lattice, bonds)
+end
+
+"""
+    has_open_boundaries(model_geometry::ModelGeometry) -> Bool
+
+Return `true` when at least one lattice direction uses open boundary conditions.
+"""
+has_open_boundaries(model_geometry::ModelGeometry) = !all(model_geometry.lattice.periodic)
+
+"""
+    require_periodic_boundaries(feature, model_geometry)
+
+Throw an `ArgumentError` when `feature` has not been validated for open or mixed boundaries.
+This helper is intentionally used at unsupported package entry points so an OBC calculation
+cannot silently fall back to a translationally invariant implementation.
+"""
+function require_periodic_boundaries(feature, model_geometry::ModelGeometry)
+
+    if has_open_boundaries(model_geometry)
+        throw(ArgumentError("$(feature) is not supported with open or mixed boundary conditions."))
+    end
+    return nothing
 end
 
 

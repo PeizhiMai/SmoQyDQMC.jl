@@ -42,6 +42,8 @@ function ExtendedHubbardParameters(;
     rng::AbstractRNG
 ) where {D, T<:AbstractFloat}
 
+    require_periodic_boundaries("Extended-Hubbard interactions", model_geometry)
+
     (; V_bond_ids, V_mean, V_std, ph_sym_form) = extended_hubbard_model
     (; bonds, unit_cell, lattice) = model_geometry
 
